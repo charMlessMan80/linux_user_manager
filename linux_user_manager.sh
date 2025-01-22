@@ -65,7 +65,6 @@ create_user() {
     if id "$username" &>/dev/null; then
         echo "L'utilisateur $username existe déjà"
         return 1
-    }
     
     # Création de l'utilisateur
     useradd -m -c "$full_name" "$username"
@@ -117,7 +116,6 @@ delete_user() {
     if ! id "$username" &>/dev/null; then
         echo "L'utilisateur $username n'existe pas"
         return 1
-    }
     
     if [ "$keep_home" = "true" ]; then
         userdel "$username"
@@ -138,7 +136,6 @@ modify_user() {
     if ! id "$username" &>/dev/null; then
         echo "L'utilisateur $username n'existe pas"
         return 1
-    }
     
     case "$action" in
         "shell")
@@ -198,7 +195,6 @@ sync_users() {
     if [ ! -f "$HOSTS_FILE" ]; then
         echo "Fichier des hôtes non trouvé: $HOSTS_FILE"
         return 1
-    }
     
     while IFS= read -r host; do
         echo "Synchronisation avec $host..."
@@ -207,7 +203,6 @@ sync_users() {
         if ! ssh -q -o BatchMode=yes -o ConnectTimeout=5 "$host" echo ok &>/dev/null; then
             echo "Impossible de se connecter à $host"
             continue
-        }
         
         # Synchronisation des utilisateurs
         rsync -az /etc/passwd /etc/shadow /etc/group "$host":/etc/
