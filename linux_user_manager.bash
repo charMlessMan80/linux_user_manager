@@ -3,6 +3,7 @@
 # linux_user_manager.sh
 # Outil de gestion des utilisateurs pour RHEL
 # License: GPL-3.0
+#set -x
 
 # Variables globales
 . ./conf
@@ -58,6 +59,7 @@ create_user() {
     if id "$username" &>/dev/null; then
         echo "L'utilisateur $username existe déjà"
         return 1
+    else
 
     # Création de l'utilisateur
     useradd -m -c "$full_name" "$username"
@@ -110,7 +112,7 @@ delete_user() {
     if ! id "$username" &>/dev/null; then
         echo "L'utilisateur $username n'existe pas"
         return 1
-
+    else
         if [ "$keep_home" = "true" ]; then
             userdel "$username"
         else
@@ -131,6 +133,7 @@ modify_user() {
     if ! id "$username" &>/dev/null; then
         echo "L'utilisateur $username n'existe pas"
         return 1
+    else
 
     case "$action" in
         "shell")
