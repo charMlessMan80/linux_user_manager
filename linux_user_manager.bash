@@ -5,14 +5,7 @@
 # License: GPL-3.0
 
 # Variables globales
-LOGFILE="/var/log/user_management.log"
-CONFIG_FILE="/etc/user_manager.conf"
-HOSTS_FILE="/etc/user_manager_hosts.txt"
-SMTP_SERVER="smtp.example.com"
-SMTP_PORT="587"
-SMTP_USER="admin@example.com"
-SMTP_PASS="votre_mot_de_passe"
-MAIL_FROM="admin@example.com"
+. ./conf
 
 # Fonctions de logging
 log_message() {
