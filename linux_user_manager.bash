@@ -194,7 +194,35 @@ sync_users() {
     if [ ! -f "$HOSTS_FILE" ]; then
         echo "Fichier des hôtes non trouvé: $HOSTS_FILE"
         return 1
-    else
+    fi
+
+    if [ ! -f "$CONFIG_FILE" ]; then
+        echo "Fichier de configuration non trouvé: $CONFIG_FILE"
+        return 1
+    fi
+
+    # Création d'un fichier temporaire pour stocker les utilisateurs à synchroniser
+    TEMP_PASSWD=$(mktemp)
+    TEMP_SHADOW=$(mktemp)
+    TEMP_GROUP=$(mktemp)
+
+    # Lecture des utilisateurs à synchroniser depuis le fichier de configuration
+    while IFS= read -r username || [ -n "$username" ]; do
+        # Ignorer les lignes vides et les commentaires
+        [[ -z "$username" || "$username" =~ ^# ]] && continue
+        
+        # Extraction des informations de l'utilisateur
+        getent passwd "$username" >> "$TEMP_PASSWD"
+        getent shadow "$username" >> "$TEMP_SHADOW"
+        
+        # Récupération des groupes de l'utilisateur
+        groups=$(id -Gn "$username" 2>/dev/null)
+        for group in $groups; do
+            getent group "$group" >> "$TEMP_GROUP"
+        done
+    done < "$CONFIG_FILE"
+
+    # Synchronisation avec chaque hôte
     while IFS= read -r host; do
         echo "Synchronisation avec $host..."
 
@@ -204,14 +232,46 @@ sync_users() {
             continue
         fi
 
-        # Synchronisation des utilisateurs
-        rsync -az /etc/passwd /etc/shadow /etc/group "$host":/etc/
-        ssh "$host" "pwconv; grpconv"
+        # Synchronisation des fichiers utilisateurs
+        rsync -az "$TEMP_PASSWD" "$host":/etc/passwd.sync
+        rsync -az "$TEMP_SHADOW" "$host":/etc/shadow.sync
+        rsync -az "$TEMP_GROUP" "$host":/etc/group.sync
+
+        # Traitement des groupes sur l'hôte distant
+        ssh -t "$host" "bash -s" << EOF
+            while IFS=':' read -r group_name group_passwd group_id group_list; do
+                if grep -q "^${group_name}:" /etc/group; then
+                    # Le groupe existe déjà, mise à jour des membres
+                    existing_members=$(grep "^${group_name}:" /etc/group | cut -d: -f4)
+                    new_members=${group_list}
+                    if [ -n "$existing_members" ] && [ -n "$new_members" ]; then
+                        final_members=$(echo "${existing_members},${new_members}" | tr ',' '\\n' | sort -u | tr '\\n' ',' | sed 's/,\$//')
+                        sed -i "s/^${group_name}:.*\$/${group_name}:${group_passwd}:${group_id}:${final_members}/" /etc/group
+                    fi
+                else
+                    # Nouveau groupe à créer
+                    echo "${group_name}:${group_passwd}:${group_id}:${group_list}" >> /etc/group
+                fi
+            done < /etc/group.sync
+
+            # Mise à jour des fichiers système
+            cat /etc/passwd.sync >> /etc/passwd
+            cat /etc/shadow.sync >> /etc/shadow
+            pwconv
+            grpconv
+            rm -f /etc/passwd.sync /etc/shadow.sync /etc/group.sync
+            sort -u -t: -k1,1 /etc/passwd -o /etc/passwd
+            sort -u -t: -k1,1 /etc/shadow -o /etc/shadow
+            sort -u -t: -k1,1 /etc/group -o /etc/group
+EOF
 
         echo "Synchronisation terminée pour $host"
         log_message "Synchronisation effectuée avec $host"
     done < "$HOSTS_FILE"
-    fi
+
+
+    # Nettoyage des fichiers temporaires
+    rm -f "$TEMP_PASSWD" "$TEMP_SHADOW" "$TEMP_GROUP"
 }
 
 # Fonction d'aide
