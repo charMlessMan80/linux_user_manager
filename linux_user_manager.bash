@@ -194,7 +194,7 @@ sync_users() {
     if [ ! -f "$HOSTS_FILE" ]; then
         echo "Fichier des hôtes non trouvé: $HOSTS_FILE"
         return 1
-
+    else
     while IFS= read -r host; do
         echo "Synchronisation avec $host..."
 
