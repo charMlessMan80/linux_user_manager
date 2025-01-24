@@ -5,8 +5,7 @@ Usage: ./linux_user_manager.bash <commande> [options]
 
 Commandes:
 
-    create <username> <full_name> <email> [groups]   Créer un nouvel utilisateur
-
+    create <username> <full_name> <email> [groups]   Créer un nouvel utilisateur\n
     delete <username> [--keep-home]          Supprimer un utilisateur
 
     modify <username> <action> <value>       Modifier un utilisateur
