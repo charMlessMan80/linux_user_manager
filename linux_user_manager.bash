@@ -238,7 +238,7 @@ sync_users() {
         rsync -az "$TEMP_GROUP" "$host":/etc/group.sync
 
         # Traitement des groupes sur l'hôte distant
-        ssh -t "$host" "bash -s" << EOF
+        ssh -T "$host" " 
             while IFS=':' read -r group_name group_passwd group_id group_list; do
                 if grep -q "^${group_name}:" /etc/group; then
                     # Le groupe existe déjà, mise à jour des membres
@@ -262,8 +262,7 @@ sync_users() {
             rm -f /etc/passwd.sync /etc/shadow.sync /etc/group.sync
             sort -u -t: -k1,1 /etc/passwd -o /etc/passwd
             sort -u -t: -k1,1 /etc/shadow -o /etc/shadow
-            sort -u -t: -k1,1 /etc/group -o /etc/group
-EOF
+            sort -u -t: -k1,1 /etc/group -o /etc/group"
 
         echo "Synchronisation terminée pour $host"
         log_message "Synchronisation effectuée avec $host"
