@@ -1,0 +1,42 @@
+---
+- hosts: all
+  become: yes
+  vars_files:
+    - /tmp/user_vars.yml
+  tasks:
+    - name: Create primary group
+      ansible.builtin.group:
+        name: "{{ item.name }}"
+        gid: "{{ item.gid | default(omit) }}"
+        state: "{{ item.state | default('present') }}"
+        system: "{{ item.system | default(false) }}"
+      with_items: "{{ group }}"
+      ignore_errors: yes
+
+    - name: Update group memberships
+      ansible.builtin.group:
+        name: "{{ item.name }}"
+        state: present
+        gid: "{{ item.gid | default(omit) }}"
+      loop: "{{ group_dict }}"
+
+    - name: Ensure users exist
+      ansible.builtin.user:
+        name: "{{ item.name }}"
+        uid: "{{ item.uid }}"
+        group: "{{ item.group }}"
+        groups: "{{ item.groups }}"
+        shell: "{{ item.shell }}"
+        comment: "{{ item.comment }}"
+        home: "{{ item.home }}"
+        create_home: yes
+        state: present
+      with_items: "{{ users }}"
+
+    - name: copy home directories
+      ansible.builtin.synchronize:
+        src: "{{ item.home }}/"
+        dest: "{{ item.home }}"
+        recursive: yes
+        delete: no
+      with_items: "{{ users }}"

@@ -201,76 +201,103 @@ sync_users() {
         return 1
     fi
 
-    # Création d'un fichier temporaire pour stocker les utilisateurs à synchroniser
-    TEMP_PASSWD=$(mktemp)
-    TEMP_SHADOW=$(mktemp)
-    TEMP_GROUP=$(mktemp)
+    # Create temporary inventory
+    TEMP_INVENTORY=$(mktemp)
+    cat "$HOSTS_FILE" > "$TEMP_INVENTORY"
 
-    # Lecture des utilisateurs à synchroniser depuis le fichier de configuration
-    while IFS= read -r username || [ -n "$username" ]; do
-        # Ignorer les lignes vides et les commentaires
+    # Create temporary vars file
+    TEMP_VARS='/tmp/user_vars.yml'
+    echo "users:" > "$TEMP_VARS"
+
+    # Create loop list
+    TEMP_GROUPS=$(mktemp)
+    
+    # Generate user variables
+    while IFS= read -r username; do
         [[ -z "$username" || "$username" =~ ^# ]] && continue
         
-        # Extraction des informations de l'utilisateur
-        getent passwd "$username" >> "$TEMP_PASSWD"
-        getent shadow "$username" >> "$TEMP_SHADOW"
+        user_info=$(getent passwd "$username")
+        IFS=':' read -r name password uid gid gecos home shell <<< "$user_info"
         
-        # Récupération des groupes de l'utilisateur
-        groups=$(id -Gn "$username" 2>/dev/null)
-        for group in $groups; do
-            getent group "$group" >> "$TEMP_GROUP"
-        done
+        groups=$(id -Gn "$username" 2>/dev/null | tr ' ' ',')
+        
+        echo "  - name: $name" >> "$TEMP_VARS"
+        echo "    name: $name" >> "$TEMP_VARS"
+        echo "    username: $username" >> "$TEMP_VARS"
+        echo "    password: '$password'" >> "$TEMP_VARS"
+        echo "    home: $home" >> "$TEMP_VARS"
+        echo "    uid: $uid" >> "$TEMP_VARS"
+        echo "    group: $gid" >> "$TEMP_VARS"
+        echo "    groups: '$groups'" >> "$TEMP_VARS"
+        echo "    shell: $shell" >> "$TEMP_VARS"
+        echo "    comment: '$gecos'" >> "$TEMP_VARS"
     done < "$CONFIG_FILE"
 
-    # Synchronisation avec chaque hôte
-    while IFS= read -r host; do
-        echo "Synchronisation avec $host..."
+    # Generate group variables
+    declare -A processed_groups
 
-        # Vérification de la connexion SSH
-        if ! ssh -q -o BatchMode=yes -o ConnectTimeout=5 "$host" echo ok &>/dev/null; then
-            echo "Impossible de se connecter à $host"
-            continue
+    # Process user primary and secondary groups
+    while IFS= read -r username; do
+        [[ -z "$username" || "$username" =~ ^# ]] && continue
+        
+        # Get primary group
+        primary_group=$(id -gn "$username" 2>/dev/null)
+        if [ -n "$primary_group" ] && [ -z "${processed_groups[$primary_group]}" ]; then
+            group_info=$(getent group "$primary_group")
+            IFS=':' read -r gname gpass gid gmembers <<< "$group_info"
+            echo "group_dict:" > "$TEMP_GROUPS"
+            echo "group:" >> "$TEMP_VARS"
+            echo "  - name: $gname" >> "$TEMP_VARS"
+            echo "    gname: $gname" >> "$TEMP_VARS"
+            echo "    gid: $gid" >> "$TEMP_VARS"
+            echo "    members: '$gmembers'" >> "$TEMP_VARS"
+            echo "  - { name: '$gname', gid: '$gid'}" >> "$TEMP_GROUPS"
+            processed_groups[$primary_group]=1
         fi
+        
+        # Get secondary groups
+        secondary_groups=$(id -Gn "$username" 2>/dev/null)
+        for group in $secondary_groups; do
+            [ -z "${processed_groups[$group]}" ] || continue
+            group_info=$(getent group "$group")
+            IFS=':' read -r gname gpass gid gmembers <<< "$group_info"
+            echo "$group:" >> "$TEMP_VARS"
+            echo "  - name: $gname" >> "$TEMP_VARS"
+            echo "    gname: $gname" >> "$TEMP_VARS"
+            echo "    gid: $gid" >> "$TEMP_VARS"
+            echo "    members: '$gmembers'" >> "$TEMP_VARS"
+            echo "  - { name: '$gname', gid: '$gid'}" >> "$TEMP_GROUPS"
+            processed_groups[$group]=1
+        done
+        cat "$TEMP_GROUPS" >> "$TEMP_VARS"
+    done < "$CONFIG_FILE"
 
-        # Synchronisation des fichiers utilisateurs
-        rsync -az "$TEMP_PASSWD" "$host":/etc/passwd.sync
-        rsync -az "$TEMP_SHADOW" "$host":/etc/shadow.sync
-        rsync -az "$TEMP_GROUP" "$host":/etc/group.sync
+    # Add custom groups from groups.conf if exists
+    if [ -f "/etc/user_manager/groups.conf" ]; then
+        while IFS=':' read -r gname gmembers; do
+            [[ -z "$gname" || "$gname" =~ ^# ]] && continue
+            [ -z "${processed_groups[$gname]}" ] || continue
+            
+            if group_info=$(getent group "$gname" 2>/dev/null); then
+                IFS=':' read -r _ gpass gid _ <<< "$group_info"
+            else
+                gid=$(getent group | awk -F: '$3>=1000{max=$3}END{print max+1}')
+            fi
+            
+            echo "  - name: $gname" >> "$TEMP_VARS"
+            echo "    gname: $gname" >> "$TEMP_VARS"
+            echo "    gid: $gid" >> "$TEMP_VARS"
+            echo "    members: '$gmembers'" >> "$TEMP_VARS"
+            processed_groups[$gname]=1
+        done < "/etc/user_manager/groups.conf"
+    fi
+    cat "$TEMP_VARS"
+    # Execute ansible playbook
+    ansible-playbook -i "$TEMP_INVENTORY" \
+                    "$(dirname "$0")/sync_users.yml"
 
-        # Traitement des groupes sur l'hôte distant
-        ssh -T "$host" " 
-            while IFS=':' read -r group_name group_passwd group_id group_list; do
-                if grep -q "^${group_name}:" /etc/group; then
-                    # Le groupe existe déjà, mise à jour des membres
-                    existing_members=$(grep "^${group_name}:" /etc/group | cut -d: -f4)
-                    new_members=${group_list}
-                    if [ -n "$existing_members" ] && [ -n "$new_members" ]; then
-                        final_members=$(echo "${existing_members},${new_members}" | tr ',' '\\n' | sort -u | tr '\\n' ',' | sed 's/,\$//')
-                        sed -i "s/^${group_name}:.*\$/${group_name}:${group_passwd}:${group_id}:${final_members}/" /etc/group
-                    fi
-                else
-                    # Nouveau groupe à créer
-                    echo "${group_name}:${group_passwd}:${group_id}:${group_list}" >> /etc/group
-                fi
-            done < /etc/group.sync
-
-            # Mise à jour des fichiers système
-            cat /etc/passwd.sync >> /etc/passwd
-            cat /etc/shadow.sync >> /etc/shadow
-            pwconv
-            grpconv
-            rm -f /etc/passwd.sync /etc/shadow.sync /etc/group.sync
-            sort -u -t: -k1,1 /etc/passwd -o /etc/passwd
-            sort -u -t: -k1,1 /etc/shadow -o /etc/shadow
-            sort -u -t: -k1,1 /etc/group -o /etc/group"
-
-        echo "Synchronisation terminée pour $host"
-        log_message "Synchronisation effectuée avec $host"
-    done < "$HOSTS_FILE"
-
-
-    # Nettoyage des fichiers temporaires
-    rm -f "$TEMP_PASSWD" "$TEMP_SHADOW" "$TEMP_GROUP"
+    # Cleanup
+    rm -f "$TEMP_INVENTORY" "$TEMP_VARS"
 }
 
 # Fonction d'aide
