@@ -168,7 +168,7 @@ list_users() {
 
     echo "Liste des utilisateurs:"
     echo "----------------------"
-    echo "USERNAME  UID  GID  FULL NAME  EMAIL  HOME  SHELL"
+    echo "USERNAME  UID     GID     FULL NAME   EMAIL   HOME    SHELL"
 
     if [ -n "$filter" ]; then
         getent passwd | grep "$filter" | awk -F: '{
@@ -176,7 +176,7 @@ list_users() {
             fullname = info[1];
             email = info[2];
             if (email == "") email = "Non défini";
-            print $1 "  " $3 "  " $4 "  " fullname "  " email "  " $6 "  " $7
+            print $1 "  " $3 "  " $4 "  " fullname "    " email "   " $6 "  " $7
         }'
     else
         getent passwd | awk -F: '$3 >= 1000 && $3 != 65534 {
@@ -297,7 +297,7 @@ sync_users() {
                     "$(dirname "$0")/sync_users.yml"
 
     # Cleanup
-    rm -f "$TEMP_INVENTORY" "$TEMP_VARS"
+    rm -f "$TEMP_INVENTORY" "$TEMP_VARS" "$TEMP_GROUPS"
 }
 
 # Fonction d'aide

@@ -19,6 +19,7 @@
         state: present
         gid: "{{ item.gid | default(omit) }}"
       loop: "{{ group_dict }}"
+        
 
     - name: Ensure users exist
       ansible.builtin.user:
